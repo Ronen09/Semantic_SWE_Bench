@@ -1,0 +1,9 @@
+{
+  "deepseek_api_key": "YOUR_DEEPSEEK_API_KEY_HERE",
+  "deepseek_base_url": "https://api.deepseek.com",
+  "deepseek_model": "deepseek-coder",
+  "embedding_model": "Salesforce/codet5-base",
+  "max_length": 512,
+  "temperature": 0,
+  "max_chars": 4000
+}

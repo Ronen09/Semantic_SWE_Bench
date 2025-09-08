@@ -1,0 +1,31 @@
+# Core scientific computing
+numpy>=1.21.0
+pandas>=1.3.0
+scipy>=1.7.0
+
+# Machine learning
+scikit-learn>=1.0.0
+torch>=1.9.0
+transformers>=4.20.0
+datasets>=2.0.0
+evaluate>=0.4.0
+
+# XGBoost (for cost-sensitive classification)
+xgboost>=1.6.0
+
+# API client
+openai>=1.0.0
+
+# Visualization
+matplotlib>=3.4.0
+seaborn>=0.11.0
+
+# Progress bars
+tqdm>=4.62.0
+
+# Statistical analysis
+kneed>=0.7.0
+
+# Jupyter (for development)
+jupyter>=1.0.0
+ipykernel>=6.0.0
