@@ -1,6 +1,6 @@
 # Semantic Overfitting Detection in Automated Program Repair
 
-This repository implements the methodology described in the research paper "Semantic Overfitting in Automated Program Repair: Detection and Analysis Using Intent Similarity".
+This repository implements the methodology described in the research paper [Semantic Overfitting in Automated Program Repair: Detection and Analysis Using Intent Similarity](report/ResearchReport.pdf).
 
 ## Overview
 
@@ -173,14 +173,17 @@ problem_statement_intent,patch_intent,label_numeric
 
 ## Research Context
 
-This implementation follows the methodology described in the research paper, which:
+The [revised report](report/ResearchReport.pdf) examines 876 patches that passed SWE-bench Verified evaluation. The intent similarity rule flagged 88 (10.05%) for review. A flag indicates possible semantic divergence. It does not establish that a patch is defective.
 
-- **Analyzed 876 functionally correct patches** from SWE-Bench dataset
-- **Found 10.05% exhibit semantic overfitting**, demonstrating significant gap between functional and semantic correctness
-- **No significant relationship** between bug types and overfitting patterns (χ² = 0.0570, p > 0.05)
-- **Achieved 79.8% accuracy** in automated overfitting detection using XGBoost
-- **67.51% better performance** than SMOTE-based approaches
-- **Near-perfect PR-AUC (0.9998)** with cost-sensitive XGBoost methodology
+Flag rates varied by bug type. The revised patch-level test gives χ²(8) = 16.423 and a Monte Carlo p-value of 0.0438. Patches may share an issue, so this association is exploratory. The reported XGBoost test accuracy (79.8%) and balanced accuracy (96.63%) require verification against the original evaluation splits and class definitions.
+
+To rebuild the [LaTeX report](report/ResearchReport.tex) with Tectonic and reproduce the bug-type calculation with Python's standard library, run the following from the repository root.
+
+```sh
+cd report
+tectonic --untrusted ResearchReport.tex
+python3 check_bug_types.py
+```
 
 ## Requirements
 

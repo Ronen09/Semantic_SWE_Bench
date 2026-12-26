@@ -1,0 +1,305 @@
+\documentclass[format=sigconf, review=false, screen=true, nonacm, natbib]{acmart}
+
+\citestyle{acmauthoryear}
+\setlength{\emergencystretch}{3em}
+
+\begin{document}
+\title{Semantic Overfitting in Automated Program Repair: Detection and Analysis Using Intent Similarity}
+\subtitle{MSc Artificial Intelligence and Data Engineering Research Project (24/25)}
+
+\authorsaddresses{} % No addresses
+
+\begin{abstract}
+A patch can pass the available tests while leaving the underlying defect unresolved. We study this risk in 876 patches that passed evaluation on SWE-bench Verified. We compare how closely the stated intent of each model patch and its human reference matches the issue description. The resulting rule flagged 88 patches (10.05\%) for review. On a stratified sample of 95 patches, automated labels agreed with manual judgments in 82\% of cases. Flag rates varied across bug categories, though sparse counts and repeated issues limit inference. We also trained a classifier to predict the automated labels using only issue and model patch descriptions. XGBoost achieved a reported test accuracy of 79.8\%. The results motivate using intent similarity to prioritize review. Establishing that a patch leaves a defect unresolved requires independent evidence.
+\end{abstract}
+
+\maketitle
+
+\section{Introduction}
+A test suite can confirm that a patch handles a reported failure while missing a related case. For example, a patch that returns a constant for a failing input may pass the available tests and still fail for other inputs. We use \emph{semantic overfitting} to describe this gap between passing the tests and addressing the underlying problem.
+
+We investigate whether a comparison of behavioral descriptions can help reviewers identify such patches. For each resolved patch, we ask how closely its intent matches the issue and compare that score with the score of a human reference patch. A large gap in favor of the reference prompts review. A developer may solve the same problem in several valid ways, so a flag alone cannot establish a defect.
+
+We evaluate the flagging rule against manual judgments, examine differences across bug types and train a classifier to predict the flags when a reference patch is unavailable.
+\section{Background}
+
+\subsection{SWE-bench}
+SWE-bench pairs issues from open-source Python repositories with human patches and executable tests~\cite{jimenez2024swebench}. Throughout this report, resolved means that a patch passed the benchmark tests for its issue. Several patches may correspond to the same issue.
+
+\subsection{Patch Correctness Assessment}
+A patch can fail on inputs that the tests omit. Automated patch correctness assessment (APCA) seeks evidence about these untested behaviors. Static methods inspect code changes, dynamic methods exercise additional inputs and learning-based methods predict correctness from examples. Comparing behavioral descriptions allows us to compare different implementations but makes the assessment sensitive to what the summaries omit.
+
+\subsection{Prediction-Powered Inference}
+Prediction-powered inference (PPI) combines predictions on unlabeled examples with a correction estimated from labeled examples~\cite{angelopoulos2023predictionpoweredinference}. For a mean outcome $Y$ and predictor $f$, an example estimator is
+\begin{equation}
+\hat{\mu}=\overline{f}_{U}+\overline{(Y-f)}_{L},
+\end{equation}
+where $U$ denotes the unlabeled sample and $L$ the labeled sample. For accuracy, the outcome of interest is agreement with manual judgment. A predicted class alone does not measure that agreement.
+
+\section{Approach}
+
+\subsection{Dataset}
+\begin{table}[h]
+\centering
+\begin{tabular}{lcc}
+\toprule
+\textbf{Patch Status} & \textbf{Count} & \textbf{Percentage} \\
+\midrule
+Resolved & 876 & 58.4\% \\
+Unresolved & 624 & 41.6\% \\
+\midrule
+\textbf{Total} & \textbf{1,500} & \textbf{100.0\%} \\
+\bottomrule
+\end{tabular}
+\caption{SWE-bench Verified outcomes for candidate patches}
+\label{tab:patch_resolution}
+\end{table}
+We retained 876 of the 1,500 candidate patches from SWE-bench Verified (Table~\ref{tab:patch_resolution}). The benchmark supplies a human patch for each issue but does not label semantic overfitting.
+
+To reduce the influence of scripts added to reproduce a failure, we kept edits to existing files in the model patches and excluded newly created files. This filter can also omit new implementation files. We matched each filtered patch to its issue description and human patch by instance identifier.
+
+\begin{figure*}[t]
+    \centering
+    \includegraphics[width=0.8\textwidth]{similarity_diff_graph.jpg}
+    \caption{Distribution of $\Delta$ across 876 resolved patches}
+    \label{fig:similarity_diff}
+\end{figure*}
+\subsection{Intent Extraction}
+We used the DeepSeek API (\texttt{deepseek-chat}) to summarize the behavior described in each issue and the changes made by each patch~\cite{deepseekai2025deepseekv3technicalreport}. The system prompt for patches was
+\begin{quote}
+You are a senior code reviewer. Summarize the behavioral intent of a code patch.
+\end{quote}
+The user prompt supplied the truncated diff and asked for one or two plain-English sentences describing the change in behavior. It instructed the model to omit file paths and low-level details, report uncertainty if necessary and return JSON with the key \texttt{patch\_intent}.
+
+The Astropy example below shows the model summary followed by the corresponding change.
+
+\textbf{Model Patch Intent.} "The code now correctly propagates the 'right' matrix values into the 'cright' matrix instead of incorrectly filling that region with ones, ensuring proper matrix composition in separable model operations."
+
+\textbf{Corresponding Patch.}
+{\scriptsize
+\begin{verbatim}
+--- a/astropy/modeling/separable.py
++++ b/astropy/modeling/separable.py
+@@ -242,7 +242,7 @@ def _cstack(left, right):
+         cright = _coord_matrix(right, 'right', noutp)
+     else:
+         cright = np.zeros((noutp, right.shape[1]))
+-        cright[-right.shape[0]:, -right.shape[1]:] = 1
++        cright[-right.shape[0]:, -right.shape[1]:] = right
+
+     return np.hstack([cleft, cright])
+\end{verbatim}
+}
+
+The summary highlights the difference between filling a region with ones and copying matrix entries. It also uses the word \emph{correctly}, illustrating how a summary can introduce a judgment that the diff alone cannot establish.
+
+\subsubsection{Bug Classification}
+We asked DeepSeek to assign each issue to one of nine categories based on the problem description.
+\begin{enumerate}
+    \item \textbf{Error Handling} bugs represent defects related to inadequate exception management, including application crashes, unhandled runtime exceptions, and missing error recovery mechanisms that lead to system instability.
+    \item \textbf{Logic Error} bugs represent fundamental algorithmic flaws where the code executes without crashing but produces incorrect results, including faulty conditional statements, erroneous calculations, and misimplemented business logic.
+    \item \textbf{Boundary Condition} bugs cover edge case failures that occur at the limits of expected input ranges, such as null pointer dereferences, empty collection handling, buffer overflows, underflows, and off-by-one errors.
+    \item \textbf{Performance} bugs represent efficiency-related issues that impact system responsiveness or resource utilization, including algorithmic inefficiencies, memory leaks, excessive computational complexity, and suboptimal resource management.
+    \item \textbf{Format Parsing} bugs address data transformation and representation problems, encompassing string formatting errors, serialization/deserialization failures, type conversion issues, and encoding/decoding defects.
+    \item \textbf{API Usage} bugs represent improper interface utilization, including incorrect parameter passing, missing input validation, inappropriate method calls, and violations of API contracts or usage patterns.
+    \item \textbf{Concurrency} bugs involve multi-threading and parallel execution problems such as race conditions, deadlocks, thread safety violations, and synchronization failures that lead to non-deterministic behavior.
+    \item \textbf{Compatibility} bugs encompass version-related and platform-specific issues, including deprecated API usage, cross-platform inconsistencies, dependency conflicts, and backward compatibility failures.
+    \item \textbf{Data Integrity} bugs represent problems that compromise data consistency and validity, including database corruption, state inconsistencies, validation bypass errors, and data persistence failures.
+\end{enumerate}
+\subsection{Calculating Cosine Similarity}
+We embedded each description with CodeT5~\cite{wang2021codet5}. Let $q$, $h$ and $m$ denote the issue, human patch and model patch vectors. For nonzero vectors, cosine similarity and the similarity difference are
+\begin{align}
+s(a,b)&=\frac{a\cdot b}{\lVert a\rVert\,\lVert b\rVert},\\
+\Delta&=s(q,h)-s(q,m).
+\end{align}
+Positive values favor the reference description. Negative values favor the model description. Figure~\ref{fig:similarity_diff} shows the distribution.
+
+\subsection{Label Generation}
+We used a Gaussian mixture model on positive differences to select a threshold of 0.035. We flagged patches with $\Delta\geq 0.035$ and left all others unflagged. A valid alternative implementation can trigger a flag, and a high similarity score can conceal a defect.
+
+\subsection{Manual Validation}
+We manually assessed a stratified random sample of 95 patches (10.8\% of the resolved set). Automated and manual labels agreed in 82\% of cases. The original analysis reported a 90\% PPI interval of 76\% to 88\% for agreement. The available summary does not specify the agreement predictor, stratum weights or variance calculation needed to reproduce this interval. Overall agreement alone cannot establish the fraction of flagged patches that are genuinely defective.
+
+\subsection{Research Questions}
+\begin{enumerate}
+\item How often does the similarity rule flag resolved patches?
+\item Do flag rates vary by bug type?
+\item Can a classifier predict flags without seeing the reference patch at inference time?
+\end{enumerate}
+
+\section{Evaluation}
+We ran experiments on University College London compute nodes with an RTX 3070 GPU and 64 GB of system memory. Smaller experiments used CPU and NVIDIA A100 runtimes on Google Colab. We compared two ways of handling the imbalance between flagged and unflagged patches.
+
+\subsection{SMOTE}
+SMOTE (Synthetic Minority Oversampling Technique) addresses class imbalance by generating synthetic examples through linear interpolation between existing minority class samples and their k-nearest neighbors, effectively balancing the training distribution without discarding valuable majority class information~\cite{chawla2002smote}. This approach can significantly improve model sensitivity to minority classes and reduce overfitting to the majority class, while maintaining the original feature space dimensionality and providing a principled method for oversampling compared to simple duplication techniques. However, SMOTE presents several critical limitations, particularly for semantic tasks involving text or code embeddings. The linear interpolation of high-dimensional embeddings may produce synthetic samples that lack semantic validity---interpolated embeddings between two code patches do not necessarily correspond to meaningful or syntactically valid code modifications. Additionally, SMOTE can introduce noise by generating samples in overlapping regions between classes, potentially degrading decision boundaries, and may create synthetic examples that are too similar to existing samples, leading to overfitting on artificially generated patterns rather than learning robust generalizable features~\cite{batista2004study}.
+
+\subsection{Cost-Sensitive XGBoost}
+The unflagged group outnumbers the flagged group by approximately nine to one. We explored cost-sensitive training to give more weight to errors on the smaller class. In XGBoost a \texttt{scale\_pos\_weight} of nine emphasizes flagged patches only if they are encoded as positive.
+
+The hyperparameter search employs RandomizedSearchCV with 50 iterations across a comprehensive parameter space, including \texttt{n\_estimators} $\in [50, 300]$, \texttt{max\_depth} $\in [3, 10]$, \texttt{learning\_rate} $\in [0.01, 0.21]$, and regularization parameters \texttt{gamma} $\in [0, 0.5]$ and \texttt{min\_child\_weight} $\in [1, 10]$. We utilize stratified 5-fold cross-validation with average precision (PR-AUC) as the optimization objective, which is particularly appropriate for imbalanced classification scenarios.
+
+\subsection{Results}
+
+\subsubsection{RQ1. Flags among resolved patches}
+
+\begin{table}[h]
+\centering
+\begin{tabular}{lcc}
+\toprule
+\textbf{Classification} & \textbf{Count} & \textbf{Percentage} \\
+\midrule
+Unflagged & 788 & 89.95\% \\
+Flagged & 88 & 10.05\% \\
+\midrule
+\textbf{Total} & \textbf{876} & \textbf{100.0\%} \\
+\bottomrule
+\end{tabular}
+\caption{Automated labels for resolved patches}
+\label{tab:semantic_classification}
+\end{table}
+\begin{table*}[t]
+\centering
+\begin{tabular}{lrrrrr}
+\toprule
+Bug type & Unflagged & Flagged & Total & Unflagged (\%) & Flagged (\%) \\
+\midrule
+API\_MISUSE & 264 & 38 & 302 & 87.42 & 12.58 \\
+BOUNDARY\_CONDITION & 28 & 6 & 34 & 82.35 & 17.65 \\
+COMPATIBILITY & 31 & 2 & 33 & 93.94 & 6.06 \\
+CONCURRENCY & 4 & 1 & 5 & 80.00 & 20.00 \\
+DATA\_INTEGRITY & 16 & 0 & 16 & 100.00 & 0.00 \\
+ERROR\_HANDLING & 69 & 12 & 81 & 85.19 & 14.81 \\
+FORMAT\_PARSING & 171 & 10 & 181 & 94.48 & 5.52 \\
+LOGIC\_ERROR & 178 & 19 & 197 & 90.36 & 9.64 \\
+PERFORMANCE & 27 & 0 & 27 & 100.00 & 0.00 \\
+\midrule
+\textbf{Total} & \textbf{788} & \textbf{88} & \textbf{876} & \textbf{89.95} & \textbf{10.05} \\
+\bottomrule
+\end{tabular}
+\caption{Automated labels by bug type. Percentages use row totals.}
+\label{tab:bug_type_analysis}
+\end{table*}
+
+Of the 876 resolved patches, 88 met the threshold (10.05\%, Table~\ref{tab:semantic_classification}). This rate describes how often the rule requests review. Estimating the prevalence of actual defects would require accounting for false positives and false negatives.
+
+\subsubsection{RQ2. Variation across bug types}
+Table~\ref{tab:bug_type_analysis} shows that API misuse contributed the most flags (38 of 88). Concurrency had the highest observed rate (one in five), but a single patch accounts for that result. Among categories with at least 100 patches, rates ranged from 5.52\% for format parsing to 12.58\% for API misuse. No patches were flagged for data integrity or performance.
+
+Recalculating Pearson's independence test~\cite{agresti2018introduction} from the nine rows gives $\chi^2(8)=16.423$ and an asymptotic $p=0.0367$. Five expected flagged counts are below five, including one below one. We therefore randomly reassigned 88 flags across 876 patches 100,000 times, preserving both margins. In 4,379 draws the statistic reached or exceeded the observed value. The Monte Carlo estimate is $(4379+1)/(100000+1)=0.0438$.
+
+Both calculations suggest an association at the 5\% level under patch independence. Patches for the same issue may share symptoms and reference text. The table cannot account for this dependence, so the result is exploratory. An issue-level analysis would be needed to assess its robustness.
+
+\subsubsection{RQ3. Predicting flags without reference patches}
+The reference patch enters the training label through $\Delta$. At prediction time the classifier receives only the issue and model patch intents. The comparison below measures agreement with the automated labels.
+\begin{table*}[t]
+\centering
+\begin{tabular}{lcc}
+\toprule
+\textbf{Metric} & \textbf{Tuned XGBoost} & \textbf{Transformer with SMOTE} \\
+\midrule
+ROC AUC & 0.9972 & 0.5366 \\
+Average precision & 0.9998 & 0.9257 \\
+Balanced Accuracy & 0.9663 & 0.5000 \\
+Minority Class Precision & 0.5417 & 0.0739 \\
+Minority Class Recall & 1.0000 & 1.0000 \\
+Minority Class F1 Score & 0.7027 & 0.1376 \\
+\bottomrule
+\end{tabular}
+\caption{Performance comparison between tuned XGBoost and fine-tuned SMOTE transformer models for semantic overfitting detection}
+\label{tab:model_comparison}
+\end{table*}
+
+\begin{table}[ht]
+\centering
+\caption{Reported test accuracy by training approach}
+\label{tab:accuracy_comparison}
+\begin{tabular}{lr}
+\toprule
+Approach & Accuracy \\
+\midrule
+Cost-sensitive XGBoost & 79.8\% \\
+SMOTE with XGBoost & 12.29\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:accuracy_comparison} compares two XGBoost training approaches. The reported difference is 67.51 percentage points. For context, predicting every patch as unflagged would yield 89.95\% accuracy on the full dataset. The test split may have a different class balance.
+
+Table~\ref{tab:model_comparison} uses a different comparator, a transformer trained with SMOTE. XGBoost's reported minority recall of 1.0000 and precision of 0.5417 imply that nearly half of its alerts were false positives relative to the automated labels.
+
+\subsection{Discussion}
+The reported scores need reconciliation. If recall of 1.0000 and balanced accuracy of 0.9663 came from a single confusion matrix, specificity would be 0.9326. Overall accuracy would then lie between 93.26\% and 100\%, excluding 79.8\%. Different splits, thresholds or averaging procedures could explain this discrepancy. The positive class for average precision (0.9998) also needs confirmation before interpreting this value as evidence about flagged patches. We preserve these figures as originally reported pending verification.
+
+\subsection{Threats to Validity}
+
+\subsubsection{Internal Validity}
+
+The manual sample measures agreement across both classes. Without the class-specific counts, we cannot tell how many genuine defects the rule missed or how many valid solutions it flagged.
+
+\textbf{Intent Extraction Reliability.} The quality of our semantic analysis depends on the accuracy of intent extraction from problem statements and patches using large language models. LLM-generated intents may not perfectly capture human reasoning or may introduce model-specific biases. We addressed this by using structured prompts with explicit instructions and JSON output formatting to ensure consistency, though some variance in intent quality remains inevitable.
+
+\textbf{Similarity Metric Choice.} Our reliance on cosine similarity between CodeT5 embeddings assumes that semantic similarity correlates with embedding proximity. Alternative embedding models or similarity metrics might yield different results. We chose CodeT5 for its code-specific training, but acknowledge that other approaches (e.g., fine-tuned transformers, graph-based representations) could provide different semantic characterizations.
+
+\subsubsection{External Validity}
+
+\textbf{Dataset Limitations.} Our analysis is confined to 876 resolved LLM patches on the SWE-bench Verified dataset, which may not represent the full spectrum of software engineering problems.
+
+\textbf{Model-Specific Findings.} Our semantic overfitting analysis focuses on patches generated by specific automated repair systems. Different models, training approaches, or generation strategies might exhibit different semantic overfitting patterns, limiting the generalizability of our bug type associations and detection methods.
+
+\subsubsection{Construct Validity}
+
+\textbf{Semantic Overfitting Definition.} Our operational definition of semantic overfitting—divergence between model patch intent and problem statement intent—represents one possible conceptualization. Alternative definitions based on code similarity, execution traces, or developer intent might yield different classifications. We acknowledge this conceptual limitation while arguing for the validity of our intent-based approach.
+
+\textbf{Bug Type Classification.} Our categorization of bugs into nine types (ERROR\_HANDLING, LOGIC\_ERROR, etc.) relies on automated classification of problem statements. Misclassification of bug types could affect our analysis of overfitting patterns across categories. Manual validation of a subset of bug classifications could strengthen this aspect in future work.
+
+\textbf{Threshold Selection Sensitivity.} Our classification of patches as overfitting depends on threshold selection for similarity differences. While we employed multiple statistical methods (GMM, percentile analysis, elbow detection) to determine optimal thresholds, different threshold choices could alter our overfitting rate estimates and conclusions.
+
+\subsubsection{Statistical Conclusion Validity}
+
+\textbf{Class Imbalance Effects.} The severe class imbalance in our dataset (90\% unflagged, 10\% flagged) poses challenges for statistical analysis. We addressed this through cost-sensitive learning and appropriate evaluation metrics (PR-AUC, balanced accuracy), but acknowledge that different class distributions might yield different model performance characteristics.
+
+\textbf{Sample Size Limitations.} While our dataset of 876 patches provides reasonable statistical power for overall analysis, some bug categories have limited representation (e.g., CONCURRENCY with 5 patches), potentially affecting the reliability of category-specific conclusions. Future work with larger, more balanced datasets would strengthen these findings.
+
+\textbf{Cross-validation.} Stratification preserves class proportions but may allow different patches for the same issue to appear in training and evaluation. Grouping folds by issue would test generalization to unseen problems.
+
+\subsection{Ethics Considerations}
+The analysis uses publicly available issues and patches. Summaries sent to an external service may contain details from the original code. Future applications to private repositories should address disclosure and licensing before sending data. Reviewers should inspect the actual change before making decisions about a patch or its author.
+
+\section{Related Work}
+\subsection{Assessing repairs}
+Prior studies examine how often test-passing patches overfit and how additional tests can distinguish similar repairs~\cite{10.1145/3663529.3663776,martinez2024test}. Static assessment inspects the patch itself~\cite{repaca,10.1145/3324884.3416590}. Dynamic methods such as DiffTGen generate inputs that distinguish competing behaviors~\cite{10.1145/3092703.3092718}.
+
+Learning-based methods range from classifiers trained on static features~\cite{DBLP:journals/corr/abs-1910-12057} to learned representations of code changes~\cite{liu2020evaluating}. CodeBERT and CuBERT illustrate how pretraining can capture source-code context~\cite{feng2020codebert,kanade2020learning}. APPT fine-tunes pretrained models for patch correctness prediction~\cite{zhang2023appt}.
+
+\subsection{Intent and issue resolution}
+Prior work has examined the correctness of resolved SWE-bench issues~\cite{wang2025solved}. SpecRover uses inferred specifications to guide repair~\cite{zhang2024specrover}. AdverIntent-Agent explores competing interpretations of intended behavior~\cite{ye2025adversarial}. We use intent descriptions after repair to compare a candidate and its reference against the same issue.
+
+\section{Conclusion}
+
+The intent comparison flagged 88 of 876 resolved patches for review. API misuse supplied the largest number of flags. The patch-level association with bug type warrants follow-up using issue-level groups. The classifier results remain provisional because the reported metrics cannot all describe a single confusion matrix.
+
+\subsection{Future Work}
+An independent evaluation could sample flagged and unflagged patches within each bug category. Reviewers could assess them without seeing the automated labels and write tests for cases where the proposed and reference repairs differ. This would help distinguish alternative solutions from unresolved defects.
+
+\bibliographystyle{ACM-Reference-Format}
+\bibliography{references}
+
+\appendix
+\section*{Access to Artefacts}
+
+The project repository is available at \url{https://github.com/Ronen09/Semantic_SWE_Bench}.
+
+\section*{Repository Edition}
+This edition includes AI-assisted editing, bibliography corrections and a new analysis of the original table counts. The declaration below is reproduced from the original manuscript. The classifier experiments have not been rerun for this edition.
+\section*{Original Declarations}
+
+\begin{quote}
+\begin{itemize}
+
+  \item This report is submitted as part requirement for the MSc Artificial Intelligence and Data Engineering degree at UCL.
+ \item  It is substantially the result of my own work except where explicitly indicated in the text. I have read, understood and abided by the restrictions on the use of generative AI for this assignment.
+\item The report may be freely copied and distributed provided the source is explicitly acknowledged.
+\end{itemize}
+\end{quote}
+
+\end{document}
